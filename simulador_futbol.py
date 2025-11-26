@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """
-SIMULADOR DE FUTBOL: MARKOV & MONTE CARLO (VERSION OPTIMIZADA + BROWNIANO)
+SIMULADOR DE FUTBOL: MARKOV & MONTE CARLO
 
 Implementaciones Teoricas (Catedra de Simulacion):
 - Capitulo 2: Generador Congruencial Lineal (GCL) propio
@@ -489,11 +489,6 @@ def generar_reporte_md(
 * **Simulaciones ejecutadas:** {n_sims:,}
 * **Tiempo de ejecución:** {tiempo_ejecucion:.2f} segundos
 * **Velocidad:** {n_sims/tiempo_ejecucion:.1f} simulaciones/segundo
-* **Optimizaciones aplicadas:**
-  - ✓ Cálculo único de matrices de transición (fuera del bucle Monte Carlo)
-  - ✓ Pre-procesamiento de estructuras a listas de tuplas
-  - ✓ Reutilización de objetos con `reset_stats()` (evita Garbage Collector)
-  - ✓ Modo rápido sin historial visual para simulaciones masivas
 
 ---
 
@@ -1047,8 +1042,6 @@ def main():
     print(
         f"\n[3/5] Ejecutando {N_SIMS:,} simulaciones Monte Carlo (modo optimizado)..."
     )
-    print("   ✓ Reutilizando objetos existentes")
-    print("   ✓ Modo rápido activado (sin historial visual)\n")
 
     vic_l, vic_v, emp = 0, 0, 0
 
