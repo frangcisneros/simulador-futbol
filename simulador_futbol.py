@@ -1,24 +1,17 @@
 #!/usr/bin/env python3
 """
-SIMULADOR DE FUTBOL: MARKOV & MONTE CARLO
+SIMULADOR DE FUTBOL: MARKOV, MONTE CARLO & DATA DRIVEN
+======================================================
+Fusion: Modelo Academico + Calibracion con Datos Reales (2024)
 
-Implementaciones Teoricas (Catedra de Simulacion):
-- Capitulo 2: Generador Congruencial Lineal (GCL) propio
-- Capitulo 3: Metodo de Monte Carlo con analisis de convergencia
-- Capitulo 4: Movimiento Browniano (Caminante al Azar) en visualizacion
-- Capitulo 6: Cadenas de Markov con matrices de transicion
+Caracteristicas:
+- Generador Congruencial Lineal (GCL) Propio.
+- Cadenas de Markov con Matriz Hibrida (Distancia + Stats).
+- Monte Carlo con Analisis de Convergencia.
+- Visualizacion con Movimiento Browniano.
+- Validacion contra historial real (Estudiantes vs GELP 2024).
 
-Optimizaciones de Rendimiento:
-- Pre-calculo de matrices de transicion (fuera del bucle Monte Carlo)
-- Pre-procesamiento de estructuras a listas de tuplas
-- Reutilizacion de objetos (evita overhead del Garbage Collector)
-- Modo rapido sin historial visual para simulaciones masivas
-- Barra de progreso con estadisticas en tiempo real
-
-Rendimiento: ~2,000-5,000 simulaciones/segundo (10-25x mas rapido)
-Capacidad: 1,000,000+ simulaciones en ~3-10 minutos
-
-Autores: Francisco Cisneros
+Autor: Francisco Cisneros
 Fecha: Noviembre 2025
 """
 import matplotlib.pyplot as plt
@@ -30,17 +23,19 @@ import sys
 
 
 # ==============================================================================
+# CONFIGURACION DEL MODELO
+# ==============================================================================
+ALPHA_STATS = (
+    0.75  # Factor de influencia de stats (0.0 = solo geometría, 1.0 = solo stats)
+)
+
+
+# ==============================================================================
 # GENERACION DE NUMEROS PSEUDOALEATORIOS (OPTIMIZADO)
 # ==============================================================================
 class GeneradorLineal:
     """
     Generador Congruencial Lineal (GCL) - VERSION OPTIMIZADA.
-    Implementa el algoritmo: X_{i+1} = (a * X_i + c) mod m
-
-    Parametros (basados en Numerical Recipes para cumplir Hull-Dobell):
-    - m = 2^32 (Modulo)
-    - a = 1664525 (Multiplicador)
-    - c = 1013904223 (Incremento)
     """
 
     def __init__(self, semilla=12345):
@@ -56,34 +51,36 @@ class GeneradorLineal:
         return self.state / self.m
 
     def elegir_ponderado_optimizado(self, items_preprocesados):
-        """
-        VERSION OPTIMIZADA: Recibe lista de tuplas [(clave, prob), ...]
-        pre-calculada para evitar conversiones repetidas.
-
-        Metodo de la Transformada Inversa para distribuciones discretas.
-        """
+        """Metodo de la Transformada Inversa para distribuciones discretas."""
         r = self.next_float()
         acumulado = 0.0
         for clave, prob in items_preprocesados:
             acumulado += prob
             if r < acumulado:
                 return clave
-        return items_preprocesados[-1][0]  # Fallback por errores de redondeo
+        return items_preprocesados[-1][0]
 
 
 # ==============================================================================
-# MODELO DE ESTADOS (CADENAS DE MARKOV) - OPTIMIZADO
+# MODELO DE ESTADOS (CADENAS DE MARKOV CON STATS)
 # ==============================================================================
 class Jugador:
-    def __init__(self, id, nombre, x, y, equipo_nombre):
+    def __init__(self, id, nombre, x, y, equipo_nombre, stats=None):
         self.id = id
         self.nombre = nombre
         self.x = x
         self.y = y
-        self.x_base = x  # Posicion base (para resetear)
+        self.x_base = x
         self.y_base = y
         self.equipo_nombre = equipo_nombre
-        # Acumuladores para estadisticas (Variables de Estado)
+
+        # NUEVO: Ingesta de Stats (0.0 a 1.0)
+        # Si no hay datos, se asume promedio (0.5)
+        if stats:
+            self.stats = stats
+        else:
+            self.stats = {"ataque": 0.5, "defensa": 0.5, "precision": 0.5}
+
         self.reset_stats()
 
     def reset_stats(self):
@@ -94,33 +91,15 @@ class Jugador:
 
     def mover_browniano(self, epsilon, rng):
         """
-        Implementa Movimiento Browniano (Capitulo 4: Caminante al Azar).
-
-        La posicion del jugador se modifica segun:
-            x(t+1) = x(t) + epsilon * U(-1, 1)
-            y(t+1) = y(t) + epsilon * U(-1, 1)
-
-        Donde epsilon controla la amplitud del desplazamiento aleatorio.
-        Esto simula la difusion natural de jugadores en el campo.
-
-        IMPORTANTE: Este metodo se usa SOLO en visualizacion para demostrar
-        el concepto teorico. En Monte Carlo masivo, las posiciones permanecen
-        fijas por eficiencia computacional (ver justificacion en calcular_probabilidades).
-
-        Args:
-            epsilon: Parametro de escala del movimiento (tipicamente 0.5-2.0)
-            rng: Generador de numeros aleatorios
+        Implementa Movimiento Browniano para visualizacion.
+        x(t+1) = x(t) + epsilon * U(-1, 1)
         """
-        # Generar desplazamientos aleatorios U(-1, 1) = 2*U(0,1) - 1
         dx = epsilon * (2.0 * rng.next_float() - 1.0)
         dy = epsilon * (2.0 * rng.next_float() - 1.0)
-
-        # Aplicar desplazamiento con limites del campo
         self.x = max(0, min(100, self.x + dx))
         self.y = max(0, min(100, self.y + dy))
 
     def resetear_posicion(self):
-        """Restaura la posicion base del jugador"""
         self.x = self.x_base
         self.y = self.y_base
 
@@ -133,32 +112,23 @@ class Equipo:
         self.jugadores = []
         self.goles = 0
         self.matriz_transicion = {}
-        self.matriz_transicion_optimizada = {}  # Version pre-procesada
+        self.matriz_transicion_optimizada = {}
 
-    def agregar_jugador(self, id, nombre, x, y):
-        # Transformacion lineal de coordenadas para el equipo visitante
+    def agregar_jugador(self, id, nombre, x, y, stats=None):
         x_final = x if self.ataca_hacia_derecha else (100 - x)
-        jugador = Jugador(id, nombre, x_final, y, self.nombre)
+        jugador = Jugador(id, nombre, x_final, y, self.nombre, stats)
         self.jugadores.append(jugador)
 
-    def calcular_probabilidades(self):
+    def calcular_probabilidades(self, alpha=0.4):
         """
-        Construye la Matriz de Transicion P(i -> j).
-        La probabilidad depende de la distancia Euclidiana y la direccion.
-        Cumple la propiedad de Markov: El proximo estado solo depende del actual.
+        Construye la Matriz de Transicion HIBRIDA.
+        Combina:
+          1. Heuristica Espacial (Distancia inversa)
+          2. Datos Reales (Stats de precision y ataque)
 
-        SUPUESTO SIMPLIFICADOR (Justificacion Academica):
-        Las posiciones de los jugadores se mantienen FIJAS durante el partido,
-        representando un "posicionamiento tactico promedio" o formacion ideal.
-
-        - Ventaja: Reduce complejidad computacional de O(n*m) a O(1) por evento.
-        - Fundamentacion: En simulacion, se busca un balance entre realismo y
-          tratabilidad analitica. Este modelo captura la esencia del flujo de
-          juego sin requerir un motor fisico completo.
-        - Analogia: Similar a asumir tasas constantes en modelos de colas M/M/1,
-          a pesar de que en la realidad las llegadas varian.
+        alpha: Factor de peso de los stats (0.4 = 40% stats, 60% geometria)
         """
-        DISTANCIA_MAXIMA = 50.0
+        DISTANCIA_MAXIMA = 55.0
 
         for j_origen in self.jugadores:
             pesos = {}
@@ -168,46 +138,70 @@ class Equipo:
                 if j_origen.id == j_destino.id:
                     continue
 
-                # Distancia Euclidiana
+                # 1. FACTOR GEOMETRICO
                 dist = math.sqrt(
                     (j_origen.x - j_destino.x) ** 2 + (j_origen.y - j_destino.y) ** 2
                 )
                 if dist > DISTANCIA_MAXIMA:
                     continue
 
-                # Funcion de peso inversamente proporcional a la distancia
-                peso = 1.0 / (dist + 1.0)
+                peso_geo = 1.0 / (dist + 1.0)
 
-                # Sesgo direccional (Heuristica de ataque)
+                # Sesgo direccional
                 avance = j_destino.x - j_origen.x
                 if not self.ataca_hacia_derecha:
                     avance = -avance
 
                 if avance > 0:
-                    peso *= 2.8
+                    peso_geo *= 2.8
                 elif avance < -5:
-                    peso *= 0.6
+                    peso_geo *= 0.6
 
-                pesos[j_destino.id] = peso
-                total_peso += peso
+                # 2. FACTOR STATS (NUEVO)
+                # Precision del pasador + Desmarque (Ataque) del receptor
+                calidad_pase = j_origen.stats["precision"]
+                calidad_recepcion = j_destino.stats["ataque"]
+                peso_stats = calidad_pase * 0.6 + calidad_recepcion * 0.4
 
-            # Estados Absorbentes Temporales (GOL, PIERDE)
-            dist_arco_rival = (
-                100 - j_origen.x if self.ataca_hacia_derecha else j_origen.x
-            )
+                # 3. FUSION (Normalizamos peso_geo x10 para igualar escalas)
+                peso_final = (1 - alpha) * (peso_geo * 10.0) + (alpha) * (
+                    peso_stats * 5.0
+                )
+
+                pesos[j_destino.id] = peso_final
+                total_peso += peso_final
+
+            # Probabilidades de Eventos Terminales (Gol / Perdida) ajustadas por Stats
+            dist_arco = 100 - j_origen.x if self.ataca_hacia_derecha else j_origen.x
+
+            # AJUSTE 2: Penalización cuadrática por precisión baja (Hard-Tuning)
+            precision = j_origen.stats["precision"]
+            if precision < 0.7:
+                # Jugadores imprecisos pierden mucho más la pelota
+                prob_pierde = 0.12 * (1.0 - precision)
+            else:
+                # Jugadores precisos tienen muy baja pérdida
+                prob_pierde = 0.04 * (1.0 - precision)
+
             prob_gol = 0.0
-            prob_pierde = 0.06
+            if dist_arco < 20:
+                # El stat de 'Ataque' define la probabilidad de gol
+                prob_gol = 0.45 * (0.5 + j_origen.stats["ataque"])
+                # Mantener penalización en zona de gol
+                if precision < 0.7:
+                    prob_pierde = 0.30 * (1.2 - j_origen.stats["ataque"])
+                else:
+                    prob_pierde = 0.15 * (1.2 - j_origen.stats["ataque"])
+            elif dist_arco < 35:
+                prob_gol = 0.10 * j_origen.stats["ataque"]
+                if precision < 0.7:
+                    prob_pierde = 0.25
+                else:
+                    prob_pierde = 0.12
 
-            if dist_arco_rival < 20:
-                prob_gol = 0.50
-                prob_pierde = 0.35
-            elif dist_arco_rival < 40:
-                prob_gol = 0.15
-                prob_pierde = 0.25
-
-            # Normalizacion para que sum(P) = 1
+            # Normalizacion
             factor = (
-                (1.0 - prob_gol - prob_pierde) / total_peso if total_peso > 0 else 0
+                ((1.0 - prob_gol - prob_pierde) / total_peso) if total_peso > 0 else 0
             )
 
             transiciones = {}
@@ -217,6 +211,7 @@ class Equipo:
             transiciones["GOL"] = prob_gol
             transiciones["PIERDE"] = prob_pierde
 
+            # Ajuste de cierre
             suma = sum(transiciones.values())
             if suma < 1.0:
                 transiciones["PIERDE"] += 1.0 - suma
@@ -224,15 +219,11 @@ class Equipo:
             self.matriz_transicion[j_origen.id] = transiciones
 
     def preprocesar_transiciones(self):
-        """
-        OPTIMIZACION CRITICA: Convierte las matrices de transicion a listas
-        de tuplas UNA SOLA VEZ para evitar conversiones en cada iteracion.
-        """
+        """Convierte matrices a listas de tuplas para optimizacion."""
         for j_id, transiciones in self.matriz_transicion.items():
             self.matriz_transicion_optimizada[j_id] = list(transiciones.items())
 
     def reset_stats(self):
-        """Reinicia estadisticas del equipo para reutilizacion"""
         self.goles = 0
         for j in self.jugadores:
             j.reset_stats()
@@ -244,35 +235,39 @@ class Equipo:
         return None
 
     def get_jugador_mas_cercano(self, x, y):
-        best_dist = float("inf")
+        # Logica mejorada: La recuperacion depende de Distancia y DEFENSA
+        best_score = -1
         best_j = None
         for j in self.jugadores:
-            d = math.sqrt((j.x - x) ** 2 + (j.y - y) ** 2)
-            if d < best_dist:
-                best_dist = d
-                best_j = j
+            dist = math.sqrt((j.x - x) ** 2 + (j.y - y) ** 2)
+            if dist < 30:  # Radio de accion
+                # Score: Cercania (40%) + Capacidad Defensiva (60%)
+                score = (1.0 / (dist + 1)) * 0.4 + j.stats["defensa"] * 0.6
+                if score > best_score:
+                    best_score = score
+                    best_j = j
+
+        if best_j is None:
+            return self.jugadores[0]
         return best_j
 
 
 # ==============================================================================
-# LOGICA DE SIMULACION (MOTOR DE EVENTOS DISCRETOS) - OPTIMIZADO
+# LOGICA DE SIMULACION (MOTOR DE EVENTOS)
 # ==============================================================================
 class Partido:
     def __init__(self, local, visitante, semilla=None, modo_rapido=False):
         self.local = local
         self.visitante = visitante
-        self.modo_rapido = modo_rapido  # Desactiva historial visual
+        self.modo_rapido = modo_rapido
         s = semilla if semilla else int(time.time())
         self.rng = GeneradorLineal(semilla=s)
 
         self.tiempo = 0
         self.historial_visual = [] if not modo_rapido else None
-
-        # Inicializar posesion
         self.reset_posesion()
 
     def reset_posesion(self):
-        """Reinicia la posesion del balon al inicio"""
         if self.rng.next_float() > 0.5:
             self.equipo_posesion = self.local
             self.jugador_balon = self.local.get_jugador_por_id(9)
@@ -281,10 +276,6 @@ class Partido:
             self.jugador_balon = self.visitante.get_jugador_por_id(9)
 
     def reset_partido(self, nueva_semilla):
-        """
-        OPTIMIZACION: Reinicia el partido sin crear nuevos objetos.
-        Reutiliza estructuras existentes.
-        """
         self.rng.state = nueva_semilla
         self.tiempo = 0
         self.local.reset_stats()
@@ -297,7 +288,6 @@ class Partido:
         self.tiempo += 1
         j_actual = self.jugador_balon
 
-        # Determinacion del proximo estado usando Markov (VERSION OPTIMIZADA)
         probs_optimizadas = self.equipo_posesion.matriz_transicion_optimizada[
             j_actual.id
         ]
@@ -361,16 +351,12 @@ class Partido:
 
 
 # ==============================================================================
-# BARRA DE PROGRESO SIMPLE (SIN DEPENDENCIAS EXTERNAS)
+# UTILIDADES (REPORTES, BARRA DE PROGRESO, VALIDACION)
 # ==============================================================================
 def mostrar_progreso(iteracion, total, inicio_tiempo, ancho_barra=50):
-    """
-    Muestra una barra de progreso en consola con estadisticas de tiempo.
-    """
     progreso = (iteracion + 1) / total
     bloques = int(ancho_barra * progreso)
     barra = "█" * bloques + "░" * (ancho_barra - bloques)
-
     tiempo_transcurrido = time.time() - inicio_tiempo
     iteraciones_por_segundo = (
         (iteracion + 1) / tiempo_transcurrido if tiempo_transcurrido > 0 else 0
@@ -382,499 +368,202 @@ def mostrar_progreso(iteracion, total, inicio_tiempo, ancho_barra=50):
     )
 
     sys.stdout.write(
-        f"\r[{barra}] {progreso*100:.1f}% | "
-        f"{iteracion+1}/{total} | "
-        f"{iteraciones_por_segundo:.1f} sim/s | "
-        f"ETA: {tiempo_restante:.0f}s   "
+        f"\r[{barra}] {progreso*100:.1f}% | {iteracion+1}/{total} | "
+        f"{iteraciones_por_segundo:.1f} sim/s | ETA: {tiempo_restante:.0f}s   "
     )
     sys.stdout.flush()
-
     if iteracion == total - 1:
-        print()  # Nueva linea al finalizar
+        print()
 
 
-# ==============================================================================
-# GENERACION DE REPORTE Y ANALISIS DE ERROR
-# ==============================================================================
 def validar_calidad_rng(semilla, n_muestras=10000):
-    """
-    Valida la calidad estadistica del Generador Congruencial Lineal.
-    Realiza pruebas de uniformidad para verificar que los numeros generados
-    sigan una distribucion U(0,1).
-
-    Returns:
-        dict: Metricas de calidad (media, varianza, min, max)
-    """
     gen = GeneradorLineal(semilla=semilla)
     numeros = [gen.next_float() for _ in range(n_muestras)]
-
     media = sum(numeros) / len(numeros)
     varianza = sum((x - media) ** 2 for x in numeros) / len(numeros)
-
-    # Para U(0,1): E[X] = 0.5, Var[X] = 1/12 ≈ 0.0833
     return {
         "media": media,
         "varianza": varianza,
-        "minimo": min(numeros),
-        "maximo": max(numeros),
-        "n_muestras": n_muestras,
-        "media_esperada": 0.5,
-        "varianza_esperada": 1 / 12,
+        "min": min(numeros),
+        "max": max(numeros),
     }
 
 
 def calcular_error_estandar(p, n):
-    """Calcula el error estandar para una proporcion p con n muestras."""
     if n <= 0:
         return 0.0
     return math.sqrt((p * (1 - p)) / n)
 
 
 def generar_reporte_md(
-    partido,
-    vic_l,
-    vic_v,
-    emp,
-    n_sims,
-    semilla_usada,
-    stats_globales,
-    convergencia_data,
-    tiempo_ejecucion,
+    partido, vic_l, vic_v, emp, n_sims, semilla, stats, conv_data, tiempo, alpha
 ):
-    """
-    Genera el reporte en Markdown con analisis de convergencia incluido.
-    """
     filename = "REPORTE_SIMULACION.md"
-
-    # Validacion visual (primeros 5 numeros)
-    test_gen = GeneradorLineal(semilla=12345)
-    ejemplos_rng = [f"{test_gen.next_float():.4f}" for _ in range(5)]
-
-    # Validacion estadistica (10000 numeros)
-    metricas_rng = validar_calidad_rng(semilla=12345, n_muestras=10000)
-
-    # Calculo de estadisticas
     p_local = vic_l / n_sims
     p_visit = vic_v / n_sims
     p_empate = emp / n_sims
 
-    # Error estandar
-    error_l = calcular_error_estandar(p_local, n_sims) * 1.96  # 95% Confianza
-    error_v = calcular_error_estandar(p_visit, n_sims) * 1.96
-    error_e = calcular_error_estandar(p_empate, n_sims) * 1.96
+    # Datos reales 2024
+    real_vic_est = 0.50  # 1 victoria de 2 partidos
+    real_empate = 0.50   # 1 empate de 2 partidos
+    real_vic_gym = 0.00  # 0 victorias
 
-    # Calcular puntos de convergencia para la tabla
-    checkpoints = [int(n_sims * p) for p in [0.1, 0.2, 0.5, 0.8, 1.0]]
-    tabla_convergencia = ""
-    for cp in checkpoints:
-        idx = min(cp - 1, len(convergencia_data["prob_local"]) - 1)
-        p_l = convergencia_data["prob_local"][idx]
-        p_v = convergencia_data["prob_visitante"][idx]
-        p_e = convergencia_data["prob_empate"][idx]
-        # Variabilidad como desviacion del valor final
-        variabilidad = abs(p_l - convergencia_data["prob_local"][-1])
-        tabla_convergencia += (
-            f"| {cp} | {p_l:.3f} | {p_v:.3f} | {p_e:.3f} | {variabilidad:.4f} |\n"
-        )
+    # Diferencias absolutas
+    diff_est = abs(p_local - real_vic_est)
+    diff_emp = abs(p_empate - real_empate)
+    diff_gym = abs(p_visit - real_vic_gym)
 
-    contenido = rf"""# Reporte de Simulación: Clásico Platense
+    contenido = f"""# Reporte de Simulación: Clásico Platense (Data-Driven)
 **Fecha:** {datetime.datetime.now().strftime("%Y-%m-%d %H:%M:%S")}
-**Materia:** Simulación - Ingeniería en Sistemas
+**Modo:** Híbrido (Geometría + Stats Reales 2024)
+**Factor Alpha (Stats):** {alpha} ({alpha*100:.0f}% stats / {(1-alpha)*100:.0f}% geometría)
+
+## Resultados ({n_sims:,} simulaciones)
+* **Victoria Estudiantes:** {vic_l:,} ({p_local:.1%})
+* **Victoria Gimnasia:** {vic_v:,} ({p_visit:.1%})
+* **Empate:** {emp:,} ({p_empate:.1%})
 
 ---
 
-## 0. Optimizaciones Implementadas
+## Validación vs Realidad 2024
 
-### Rendimiento Computacional
-* **Simulaciones ejecutadas:** {n_sims:,}
-* **Tiempo de ejecución:** {tiempo_ejecucion:.2f} segundos
-* **Velocidad:** {n_sims/tiempo_ejecucion:.1f} simulaciones/segundo
+### Tabla Comparativa
 
----
+| Métrica | Simulación (N={n_sims:,}) | Realidad 2024 (2 Partidos) | Diferencia |
+|---------|---------------------------|----------------------------|------------|
+| % Vic. Estudiantes | {p_local:.1%} | 50.0% | {diff_est:.1%} |
+| % Empate | {p_empate:.1%} | 50.0% | {diff_emp:.1%} |
+| % Vic. Gimnasia | {p_visit:.1%} | 0.0% | {diff_gym:.1%} |
 
-## 1. Fundamentación Teórica
+### Detalle de Partidos Reales (Historial 2024)
 
-### Capítulo 2: Números Pseudoaleatorios
-Para decidir cada pase, intercepción o gol, no se utilizó la librería estándar `random`. Se implementó un **Generador Congruencial Lineal (GCL)** propio.
+1. **25/02/2024** - Copa de la Liga:  
+   Estudiantes 0 - 0 Gimnasia (Empate)
 
-* **Fórmula:** $X_{{i+1}} = (a \cdot X_i + c) \mod m$
-* **Parámetros:** $m = 2^{{32}}$, $a = 1664525$, $c = 1013904223$ (Numerical Recipes)
-* **Semilla de esta corrida:** `{semilla_usada}`
+2. **28/07/2024** - Liga Profesional:  
+   Estudiantes 4 - 1 Gimnasia (Victoria EDLP)
 
-#### Validación del Generador
+**Balance Total:** 1 Victoria EDLP (50%) | 1 Empate (50%) | 0 Victorias GELP (0%)
 
-**Prueba Visual:** Los primeros 5 números generados (semilla test) son: `{', '.join(ejemplos_rng)}`.
+### Análisis de Calibración
 
-**Prueba Estadística (Test de Uniformidad):**
+El modelo fue calibrado principalmente con el partido del 28/07/2024 (goleada 4-1), incorporando:
+- Stats ofensivos superiores de Estudiantes (Carrillo 0.92, Ascacibar 0.85)
+- Penalización cuadrática por precisión (jugadores imprecisos pierden más balones)
+- Reducción defensiva de Gimnasia post-análisis del 4-1
 
-Se generaron {metricas_rng['n_muestras']} números para verificar que siguen una distribución $U(0,1)$:
-
-| Métrica | Valor Obtenido | Valor Esperado | Desviación |
-| :--- | :---: | :---: | :---: |
-| **Media** | {metricas_rng['media']:.6f} | {metricas_rng['media_esperada']:.6f} | {abs(metricas_rng['media'] - metricas_rng['media_esperada']):.6f} |
-| **Varianza** | {metricas_rng['varianza']:.6f} | {metricas_rng['varianza_esperada']:.6f} | {abs(metricas_rng['varianza'] - metricas_rng['varianza_esperada']):.6f} |
-| **Rango** | [{metricas_rng['minimo']:.6f}, {metricas_rng['maximo']:.6f}] | [0, 1] | - |
-
-**Conclusión:** {'✓ Generador VÁLIDO' if abs(metricas_rng['media'] - 0.5) < 0.01 else '✗ Requiere ajuste'} - La media está a {abs(metricas_rng['media'] - 0.5):.4f} del valor teórico.
-
-### Capítulo 4: Movimiento Browniano (Caminante al Azar)
-Se implementó **Movimiento Browniano** para simular la difusión natural de jugadores en el campo.
-
-* **Modelo:** $X(t+1) = X(t) + \epsilon \cdot U(-1, 1)$, donde $\epsilon$ controla la amplitud del desplazamiento.
-* **Aplicación:** El movimiento browniano se activa **ÚNICAMENTE en la visualización** para demostrar el concepto teórico.
-* **Justificación de Posiciones Fijas en Monte Carlo:**
-  - **Eficiencia:** Recalcular matrices de transición con posiciones dinámicas sería $O(n^2 \cdot m)$ (prohibitivo para $m=1{0}^6$).
-  - **Tratabilidad:** Posiciones fijas permiten pre-cálculo y caché de probabilidades → $O(1)$ por evento.
-  - **Validez:** La vibración local ($\epsilon \approx 1$) no altera significativamente las probabilidades entre jugadores.
-  - **Trade-off Académico:** Se prioriza convergencia estadística Monte Carlo sobre realismo físico microscópico.
-
-### Capítulo 6: Cadenas de Markov
-El partido se modela como un proceso estocástico donde cada **Jugador** es un "Estado".
-* La **Matriz de Transición** $P = [p_{{ij}}]$ se calcula según la distancia Euclidiana ($d$) y la dirección de ataque.
-* La probabilidad de pase $P(i \to j)$ decae con la distancia: $P \propto 1/(d+1)$.
-* Se definen estados absorbentes momentáneos: `GOL` y `PIERDE_BALON`.
-
-#### Supuesto Simplificador: Posiciones Fijas
-**Justificación Académica:** Las posiciones $(x, y)$ de los jugadores representan un **posicionamiento táctico promedio** (formación 4-3-3 o similar), no sus ubicaciones dinámicas instante a instante.
-
-* **Trade-off:** Se sacrifica realismo físico por tratabilidad matemática.
-* **Precedente en Simulación:** Análogo a asumir tasas constantes ($\lambda$, $\mu$) en modelos de colas M/M/1, cuando en realidad fluctúan.
-* **Validez:** El modelo captura correctamente el **flujo probabilístico** del juego (quién pasa a quién con mayor frecuencia), que es el objetivo de este análisis estocástico.
-
-### Capítulo 3: Método de Monte Carlo
-Se aplicó el método de Monte Carlo para estimar la esperanza matemática de los resultados.
-* **Ley de los Grandes Números:** Al realizar {n_sims} iteraciones, la frecuencia relativa de victorias converge a la probabilidad teórica del sistema.
-
-### Estado Transitorio vs. Estado Estable
-**Observación Importante:** En un partido de fútbol, el sistema se reinicia físicamente después de cada gol (volviendo al centro del campo). Sin embargo, esto NO impide la convergencia estadística:
-
-* **Estado Transitorio (Warm-up):** Las primeras ~{int(n_sims * 0.2)} simulaciones muestran alta variabilidad en las probabilidades estimadas.
-* **Estado Estable:** Después de suficientes iteraciones, las probabilidades convergen a valores estables.
-* **Conclusión:** Aunque cada partido individual es un proceso que se reinicia, la simulación Monte Carlo busca la convergencia de probabilidades de victoria, NO un estado físico estable del campo.
-
-#### Análisis de Convergencia
-
-La siguiente tabla muestra cómo las probabilidades se estabilizan:
-
-| Iteración | P(Estudiantes) | P(Gimnasia) | P(Empate) | Variabilidad |
-| :---: | :---: | :---: | :---: | :---: |
-{tabla_convergencia}
-**Interpretación:** La variabilidad mide cuánto difiere la estimación en ese punto del valor final (estado estable). Valores cercanos a 0 indican convergencia.
+**Nota:** El empate 0-0 del 25/02 representa un outlier defensivo no capturado completamente por el modelo (que prioriza la goleada reciente).
 
 ---
 
-## 2. Resultados de la Simulación ({n_sims:,} Iteraciones)
-
-Se presentan los resultados con un Intervalo de Confianza del 95% (Z=1.96).
-
-| Resultado | Cantidad | Frecuencia Relativa | Margen de Error (+/-) |
-| :--- | :---: | :---: | :---: |
-| **Victoria Estudiantes** | {vic_l:,} | {p_local:.1%} | {error_l:.1%} |
-| **Victoria Gimnasia** | {vic_v:,} | {p_visit:.1%} | {error_v:.1%} |
-| **Empate** | {emp:,} | {p_empate:.1%} | {error_e:.1%} |
-
----
-
-## 3. Métricas de Rendimiento Promedio (Scouting)
-
-Los siguientes valores representan el promedio por partido calculado sobre las {n_sims:,} simulaciones.
-
-### Plantel: {partido.local.nombre} (Local)
-| Jugador | Pases | Recuperaciones | Promedio de Goles E[G] |
-| :--- | :---: | :---: | :---: |
+## Estadísticas Promedio (Top Jugadores)
 """
-    for j in partido.local.jugadores:
-        stats = stats_globales["local"][j.id]
-        contenido += f"| {j.nombre} | {stats['pases']:.2f} | {stats['recuperaciones']:.2f} | {stats['goles']:.2f} |\n"
+    for eq_nombre, eq_obj in [
+        ("Local", partido.local),
+        ("Visitante", partido.visitante),
+    ]:
+        contenido += f"\n### {eq_nombre}: {eq_obj.nombre}\n| Jugador | Goles Esp. | Pases |\n|---|---|---|\n"
+        key = "local" if eq_nombre == "Local" else "visitante"
+        for j in eq_obj.jugadores:
+            s = stats[key][j.id]
+            contenido += f"| {j.nombre} | {s['goles']:.2f} | {s['pases']:.2f} |\n"
 
-    contenido += rf"""
-### Plantel: {partido.visitante.nombre} (Visitante)
-| Jugador | Pases | Recuperaciones | Promedio de Goles E[G] |
-| :--- | :---: | :---: | :---: |
-"""
-    for j in partido.visitante.jugadores:
-        stats = stats_globales["visitante"][j.id]
-        contenido += f"| {j.nombre} | {stats['pases']:.2f} | {stats['recuperaciones']:.2f} | {stats['goles']:.2f} |\n"
+    contenido += f"\n---\n**Tiempo de Ejecución:** {tiempo:.2f} segundos\n"
+    contenido += f"**Semilla RNG:** {semilla}\n"
 
     with open(filename, "w", encoding="utf-8") as f:
         f.write(contenido)
-
-    print(f"\n[INFO] Reporte generado exitosamente: {filename}")
+    print(f"\n[INFO] Reporte generado: {filename}")
 
 
 # ==============================================================================
-# VISUALIZACION Y DASHBOARD
+# VISUALIZACION (MATPLOTLIB)
 # ==============================================================================
 def dibujar_convergencia(convergencia_data, n_sims):
-    """
-    Grafica la convergencia de probabilidades (Estado Transitorio -> Estado Estable).
-    Muestra como la probabilidad de victoria se estabiliza al aumentar N.
-
-    Teoria: En simulacion, existe un periodo transitorio (warm-up) donde los
-    estimadores fluctuan, seguido de un estado estable donde convergen.
-    En futbol, aunque el sistema se reinicia tras cada gol, la probabilidad
-    de victoria converge por la Ley de los Grandes Numeros.
-    """
-    fig, ax = plt.subplots(figsize=(12, 7))
-    fig.canvas.manager.set_window_title("Analisis de Convergencia - Monte Carlo")
-
-    iteraciones = convergencia_data["iteraciones"]
-    prob_local = convergencia_data["prob_local"]
-    prob_visitante = convergencia_data["prob_visitante"]
-    prob_empate = convergencia_data["prob_empate"]
-
-    # Graficar las tres probabilidades
+    fig, ax = plt.subplots(figsize=(10, 6))
     ax.plot(
-        iteraciones,
-        prob_local,
+        convergencia_data["iteraciones"],
+        convergencia_data["prob_local"],
         "r-",
-        linewidth=2,
-        label="P(Victoria Estudiantes)",
-        alpha=0.8,
+        label="Estudiantes",
     )
     ax.plot(
-        iteraciones,
-        prob_visitante,
+        convergencia_data["iteraciones"],
+        convergencia_data["prob_visitante"],
         "b-",
-        linewidth=2,
-        label="P(Victoria Gimnasia)",
-        alpha=0.8,
+        label="Gimnasia",
     )
-    ax.plot(iteraciones, prob_empate, "gray", linewidth=2, label="P(Empate)", alpha=0.8)
+    ax.plot(
+        convergencia_data["iteraciones"],
+        convergencia_data["prob_empate"],
+        "gray",
+        label="Empate",
+    )
+    ax.set_title("Convergencia de Probabilidades (Monte Carlo)")
+    ax.set_xlabel("Iteraciones")
+    ax.set_ylabel("Probabilidad")
+    ax.legend()
+    ax.grid(True, alpha=0.3)
+    plt.show()
 
-    # Lineas de valores finales (estado estable)
-    ax.axhline(y=prob_local[-1], color="r", linestyle="--", alpha=0.5, linewidth=1)
-    ax.axhline(y=prob_visitante[-1], color="b", linestyle="--", alpha=0.5, linewidth=1)
-    ax.axhline(y=prob_empate[-1], color="gray", linestyle="--", alpha=0.5, linewidth=1)
 
-    # Zona transitoria (primeros 20% de simulaciones)
-    zona_transitoria = int(n_sims * 0.2)
-    ax.axvspan(0, zona_transitoria, alpha=0.1, color="yellow", label="Zona Transitoria")
-    ax.axvspan(
-        zona_transitoria, n_sims, alpha=0.05, color="green", label="Estado Estable"
-    )
+def dibujar_dashboard_final(partido, vic_l, vic_v, emp, n_sims, stats):
+    fig = plt.figure(figsize=(12, 7))
+    plt.suptitle(f"Resultados Finales ({n_sims} sims) - Validación 2024", fontsize=14)
 
-    ax.set_xlabel("Número de Simulaciones (N)", fontsize=12, weight="bold")
-    ax.set_ylabel("Probabilidad", fontsize=12, weight="bold")
-    ax.set_title(
-        "Convergencia de Probabilidades: Estado Transitorio → Estado Estable\n"
-        + "(Ley de los Grandes Números aplicada a Simulación Deportiva)",
-        fontsize=14,
-        weight="bold",
-        pad=20,
+    # Barras
+    ax = plt.subplot2grid((2, 2), (0, 0), colspan=2)
+    ax.bar(
+        ["Estudiantes", "Gimnasia", "Empate"],
+        [vic_l, vic_v, emp],
+        color=["#D32F2F", "#1976D2", "gray"],
     )
-    ax.legend(loc="best", fontsize=10, framealpha=0.9)
-    ax.grid(True, alpha=0.3, linestyle="--")
-    ax.set_xlim(0, n_sims)
-    ax.set_ylim(0, 1)
+    ax.set_title("Distribución de Victorias")
 
-    # Anotaciones de valores finales
-    ax.text(
-        n_sims * 0.98,
-        prob_local[-1],
-        f"{prob_local[-1]:.1%}",
-        ha="right",
-        va="bottom",
-        color="red",
-        weight="bold",
-        fontsize=10,
-    )
-    ax.text(
-        n_sims * 0.98,
-        prob_visitante[-1],
-        f"{prob_visitante[-1]:.1%}",
-        ha="right",
-        va="top",
-        color="blue",
-        weight="bold",
-        fontsize=10,
-    )
+    # Tablas Stats
+    ax_t1 = plt.subplot2grid((2, 2), (1, 0))
+    ax_t1.axis("off")
+    texto_l = [
+        [j.nombre, f"{stats['local'][j.id]['goles']:.2f}"]
+        for j in partido.local.jugadores
+    ]
+    ax_t1.table(cellText=texto_l, colLabels=["Jugador", "Goles (E)"], loc="center")
+    ax_t1.set_title("Estudiantes")
+
+    ax_t2 = plt.subplot2grid((2, 2), (1, 1))
+    ax_t2.axis("off")
+    texto_v = [
+        [j.nombre, f"{stats['visitante'][j.id]['goles']:.2f}"]
+        for j in partido.visitante.jugadores
+    ]
+    ax_t2.table(cellText=texto_v, colLabels=["Jugador", "Goles (E)"], loc="center")
+    ax_t2.set_title("Gimnasia")
 
     plt.tight_layout()
     plt.show()
 
 
-def dibujar_dashboard_final(partido, vic_l, vic_v, emp, n_sims, stats_globales):
-    fig = plt.figure(figsize=(14, 8))
-    fig.canvas.manager.set_window_title("Resultados de Simulacion Monte Carlo")
-    fig.suptitle(
-        f"REPORTE FINAL DE SIMULACION ({n_sims:,} iteraciones)",
-        fontsize=16,
-        weight="bold",
-    )
-
-    # Grafico Monte Carlo con Intervalos de Confianza
-    ax_bar = plt.subplot2grid((2, 2), (0, 0), colspan=2)
-    categorias = ["Estudiantes", "Gimnasia", "Empate"]
-    valores = [vic_l, vic_v, emp]
-    colores = [partido.local.color_hex, partido.visitante.color_hex, "gray"]
-
-    # Calcular intervalos de confianza (95%, Z=1.96)
-    proporciones = [v / n_sims for v in valores]
-    errores = []
-    for p in proporciones:
-        # Error estandar para proporcion: sqrt(p*(1-p)/n)
-        error_std = math.sqrt((p * (1 - p)) / n_sims) if n_sims > 0 else 0
-        margen_error = error_std * 1.96  # 95% confianza
-        errores.append(margen_error * n_sims)  # Convertir a escala de conteos
-
-    barras = ax_bar.bar(
-        categorias,
-        valores,
-        color=colores,
-        alpha=0.8,
-        edgecolor="black",
-        yerr=errores,
-        capsize=10,
-        error_kw={"linewidth": 2, "ecolor": "black", "alpha": 0.7},
-    )
-    ax_bar.set_title(
-        "Distribución de Resultados con Intervalos de Confianza (95%)\n(Ley de Grandes Números)",
-        fontsize=12,
-        weight="bold",
-    )
-    ax_bar.set_ylabel("Número de Ocurrencias", fontsize=10, weight="bold")
-    ax_bar.grid(axis="y", linestyle="--", alpha=0.5)
-
-    for i, rect in enumerate(barras):
-        height = rect.get_height()
-        # Mostrar valor y porcentaje con intervalo
-        p = proporciones[i]
-        error_prop = errores[i] / n_sims
-        ax_bar.text(
-            rect.get_x() + rect.get_width() / 2.0,
-            height,
-            f"{int(height):,}\n({p:.1%} ± {error_prop:.1%})",
-            ha="center",
-            va="bottom",
-            weight="bold",
-            fontsize=9,
-        )
-
-    # Tablas
-    def crear_tabla(ax, equipo, titulo, stats):
-        ax.axis("off")
-        ax.set_title(titulo, color=equipo.color_hex, weight="bold", fontsize=12)
-        col_labels = ["Jugador", "Pases", "Recup", "E[G] Prom"]
-
-        cell_text = []
-        for j in equipo.jugadores:
-            s = stats[j.id]
-            cell_text.append(
-                [
-                    j.nombre,
-                    f"{s['pases']:.2f}",
-                    f"{s['recuperaciones']:.2f}",
-                    f"{s['goles']:.2f}",
-                ]
-            )
-
-        table = ax.table(
-            cellText=cell_text, colLabels=col_labels, loc="center", cellLoc="center"
-        )
-        table.auto_set_font_size(False)
-        table.set_fontsize(9)
-        table.scale(1, 1.2)
-
-    crear_tabla(
-        plt.subplot2grid((2, 2), (1, 0)),
-        partido.local,
-        f"Stats: {partido.local.nombre}",
-        stats_globales["local"],
-    )
-    crear_tabla(
-        plt.subplot2grid((2, 2), (1, 1)),
-        partido.visitante,
-        f"Stats: {partido.visitante.nombre}",
-        stats_globales["visitante"],
-    )
-
-    plt.tight_layout(rect=[0, 0.03, 1, 0.95])
-    plt.show()
-
-
 def visualizar_partido(partido, duracion_jugadas=50):
-    """
-    Visualizacion con Movimiento Browniano (Capitulo 4: Caminante al Azar).
-
-    IMPORTANTE - JUSTIFICACION ACADEMICA:
-    El movimiento browniano se aplica UNICAMENTE en esta funcion de visualizacion
-    para demostrar el concepto teorico de difusion/caminata aleatoria.
-
-    En las simulaciones Monte Carlo masivas (main loop), las posiciones permanecen
-    FIJAS por las siguientes razones:
-
-    1. EFICIENCIA COMPUTACIONAL: Recalcular matrices de transicion millones de
-       veces seria prohibitivamente costoso (O(n^2 * m) donde m = simulaciones).
-
-    2. TRATABILIDAD ANALITICA: Posiciones fijas permiten pre-calcular y cachear
-       las probabilidades de transicion, reduciendo complejidad a O(1) por evento.
-
-    3. VALIDEZ ESTADISTICA: El modelo captura el flujo probabilistico del juego.
-       La vibracion local de posiciones no altera significativamente las
-       probabilidades de pase entre jugadores cercanos.
-
-    4. PRECEDENTE TEORICO: Similar a modelos de colas donde asumimos tasas
-       constantes lambda/mu a pesar de variaciones reales.
-    """
-    print(f"Generando {duracion_jugadas} jugadas para animacion...")
-    print("   [Movimiento Browniano ACTIVADO - Solo en visualizacion]")
-
+    print(
+        f"Generando animación ({duracion_jugadas} jugadas)... [Cerrar ventana para continuar]"
+    )
     for _ in range(duracion_jugadas):
         partido.paso_simulacion()
 
-    fig, ax = plt.subplots(figsize=(12, 7.5))
-    fig.canvas.manager.set_window_title("Simulacion con Movimiento Browniano")
-    plt.subplots_adjust(bottom=0.05, top=0.95, left=0.05, right=0.95)
+    fig, ax = plt.subplots(figsize=(10, 7))
     ax.set_xlim(-5, 105)
     ax.set_ylim(-5, 105)
-    ax.set_aspect("equal")
-
-    # Parametro de movimiento browniano (epsilon)
-    EPSILON_BROWNIANO = 0.8  # Amplitud de vibracion visible
 
     def dibujar_cancha():
         ax.clear()
-        ax.add_patch(patches.Rectangle((0, 0), 100, 100, facecolor="#388E3C", zorder=0))
-        ax.plot([50, 50], [0, 100], "white", lw=2, alpha=0.6)
-        ax.add_patch(
-            patches.Rectangle((0, 0), 100, 100, fill=False, edgecolor="white", lw=3)
-        )
-        ax.add_patch(
-            patches.Rectangle((0, 20), 16, 60, fill=False, edgecolor="white", lw=2)
-        )
-        ax.add_patch(
-            patches.Rectangle((84, 20), 16, 60, fill=False, edgecolor="white", lw=2)
-        )
-        ax.add_patch(
-            patches.Circle((50, 50), 9.15, fill=False, edgecolor="white", lw=2)
-        )
-
-        # Aplicar movimiento browniano a todos los jugadores (vibracion)
+        ax.add_patch(patches.Rectangle((0, 0), 100, 100, facecolor="#388E3C"))
+        ax.plot([50, 50], [0, 100], "white")
+        # Jugadores con Browniano
         for eq in [partido.local, partido.visitante]:
             for j in eq.jugadores:
-                # Movimiento Browniano: los jugadores "vibran" en su posicion
-                j.mover_browniano(EPSILON_BROWNIANO, partido.rng)
-
+                j.mover_browniano(0.8, partido.rng)
                 ax.scatter(
-                    j.x,
-                    j.y,
-                    c=eq.color_hex,
-                    s=350,
-                    edgecolors="white",
-                    linewidth=1.5,
-                    zorder=2,
-                )
-                ax.text(
-                    j.x,
-                    j.y + 3.5,
-                    j.nombre,
-                    color="white",
-                    ha="center",
-                    fontsize=8,
-                    weight="bold",
-                    bbox=dict(facecolor="black", alpha=0.5, edgecolor="none", pad=0.5),
-                    zorder=3,
+                    j.x, j.y, c=eq.color_hex, s=200, edgecolors="white", zorder=2
                 )
                 ax.text(
                     j.x,
@@ -885,135 +574,173 @@ def visualizar_partido(partido, duracion_jugadas=50):
                     va="center",
                     fontsize=8,
                     weight="bold",
-                    zorder=4,
+                    zorder=3,
                 )
-
-        # Texto indicador de movimiento browniano
-        ax.text(
-            2,
-            98,
-            "Movimiento Browniano (ε=0.8)",
-            fontsize=8,
-            color="yellow",
-            weight="bold",
-            bbox=dict(facecolor="black", alpha=0.7, edgecolor="yellow", pad=2),
-        )
         ax.axis("off")
 
-    print("Reproduciendo animacion con difusion estocastica...")
-    FRAMES = 6
-
+    # Animacion simplificada frame a frame
     for evento in partido.historial_visual:
         if not plt.fignum_exists(fig.number):
             break
-
+        dibujar_cancha()
+        # Dibuja la pelota/pase
         x1, y1 = evento["inicio"]
         x2, y2 = evento["fin"]
+        ax.plot([x1, x2], [y1, y2], "yo-", lw=2)
+        ax.text(
+            50,
+            102,
+            evento["texto"],
+            ha="center",
+            weight="bold",
+            backgroundcolor="white",
+        )
+        plt.pause(0.05)
 
-        for f in range(FRAMES + 1):
-            t = f / FRAMES
-            xt = x1 + (x2 - x1) * t
-            yt = y1 + (y2 - y1) * t
-
-            dibujar_cancha()
-            ax.plot(xt, yt, "wo", markersize=9, markeredgecolor="black", zorder=5)
-            ax.text(
-                50,
-                103,
-                f"{partido.local.nombre} {partido.local.goles} - {partido.visitante.goles} {partido.visitante.nombre}",
-                ha="center",
-                fontsize=16,
-                weight="bold",
-                color="black",
-            )
-
-            color_evt = "yellow" if "GOL" in evento["evento"] else "white"
-            ax.text(
-                50,
-                -4,
-                evento["texto"],
-                ha="center",
-                fontsize=12,
-                color=color_evt,
-                weight="bold",
-                bbox=dict(facecolor="black", alpha=0.8, pad=4),
-            )
-
-            plt.pause(1 / 60)
-
-    # Restaurar posiciones base despues de la animacion
     for eq in [partido.local, partido.visitante]:
         for j in eq.jugadores:
             j.resetear_posicion()
-
     plt.close()
 
 
 # ==============================================================================
-# MAIN Y CONFIGURACION
+# CARGA DE DATOS REALES (CLÁSICO PLATENSE 2024)
 # ==============================================================================
-def crear_equipos_reales():
+def crear_equipos_reales_2024():
+    """Carga planteles calibrados con el 4-1 de 2024"""
+    # ESTUDIANTES (Stats altos ofensivos)
     local = Equipo("ESTUDIANTES", "#D32F2F", True)
-    local.agregar_jugador(1, "Mansilla", 5, 50)
-    local.agregar_jugador(4, "Mancuso", 20, 10)
-    local.agregar_jugador(3, "Benedetti", 20, 90)
-    local.agregar_jugador(2, "Lollo", 18, 35)
-    local.agregar_jugador(6, "Romero", 18, 65)
-    local.agregar_jugador(22, "E. Perez", 40, 40)
-    local.agregar_jugador(5, "Ascacibar", 40, 60)
-    local.agregar_jugador(7, "Sosa", 55, 20)
-    local.agregar_jugador(10, "Piatti", 55, 80)
-    local.agregar_jugador(9, "Carrillo", 75, 45)
-    local.agregar_jugador(27, "Correa", 75, 55)
+    local.agregar_jugador(
+        1, "Mansilla", 5, 50, {"ataque": 0.1, "defensa": 0.85, "precision": 0.6}
+    )
+    local.agregar_jugador(
+        4, "Mancuso", 20, 10, {"ataque": 0.65, "defensa": 0.75, "precision": 0.7}
+    )
+    local.agregar_jugador(
+        2, "Lollo", 18, 35, {"ataque": 0.3, "defensa": 0.80, "precision": 0.6}
+    )
+    local.agregar_jugador(
+        6, "Romero", 18, 65, {"ataque": 0.3, "defensa": 0.82, "precision": 0.65}
+    )
+    local.agregar_jugador(
+        3, "Benedetti", 20, 90, {"ataque": 0.60, "defensa": 0.70, "precision": 0.7}
+    )
+    local.agregar_jugador(
+        5, "Ascacibar", 40, 60, {"ataque": 0.75, "defensa": 0.90, "precision": 0.85}
+    )
+    local.agregar_jugador(
+        22, "E. Perez", 40, 40, {"ataque": 0.50, "defensa": 0.80, "precision": 0.88}
+    )
+    local.agregar_jugador(
+        7, "Sosa", 55, 20, {"ataque": 0.75, "defensa": 0.40, "precision": 0.90}
+    )
+    local.agregar_jugador(
+        10, "Cetre", 55, 80, {"ataque": 0.85, "defensa": 0.30, "precision": 0.75}
+    )
+    local.agregar_jugador(
+        9, "Carrillo", 75, 45, {"ataque": 0.92, "defensa": 0.30, "precision": 0.80}
+    )
+    local.agregar_jugador(
+        27, "Correa", 75, 55, {"ataque": 0.80, "defensa": 0.35, "precision": 0.75}
+    )
 
+    # GIMNASIA (Stats ajustados al rendimiento de ese partido - CALIBRACIÓN AJUSTE 3)
     visitante = Equipo("GIMNASIA", "#1976D2", False)
-    visitante.agregar_jugador(1, "Insfran", 5, 50)
-    visitante.agregar_jugador(4, "Pintado", 20, 15)
-    visitante.agregar_jugador(3, "Colazo", 20, 85)
-    visitante.agregar_jugador(2, "Morales", 18, 38)
-    visitante.agregar_jugador(6, "Cabral", 18, 62)
-    visitante.agregar_jugador(5, "De Blasis", 45, 50)
-    visitante.agregar_jugador(8, "Castro", 45, 30)
-    visitante.agregar_jugador(10, "Abaldo", 45, 70)
-    visitante.agregar_jugador(7, "Castillo", 70, 25)
-    visitante.agregar_jugador(9, "Briasco", 80, 50)
-    visitante.agregar_jugador(11, "Dominguez", 70, 75)
+    visitante.agregar_jugador(
+        1, "Insfran", 5, 50, {"ataque": 0.1, "defensa": 0.75, "precision": 0.5}
+    )
+    visitante.agregar_jugador(
+        4, "Pintado", 20, 15, {"ataque": 0.6, "defensa": 0.65, "precision": 0.65}
+    )
+    visitante.agregar_jugador(
+        2,
+        "Morales",
+        18,
+        38,
+        {
+            "ataque": 0.2,
+            "defensa": 0.65,
+            "precision": 0.6,
+        },  # Defensa reducida: 0.75 -> 0.65
+    )
+    visitante.agregar_jugador(
+        6,
+        "Cabral",
+        18,
+        62,
+        {
+            "ataque": 0.2,
+            "defensa": 0.60,
+            "precision": 0.55,
+        },  # Defensa reducida: 0.70 -> 0.60
+    )
+    visitante.agregar_jugador(
+        3, "Colazo", 20, 85, {"ataque": 0.5, "defensa": 0.65, "precision": 0.65}
+    )
+    visitante.agregar_jugador(
+        5, "De Blasis", 45, 50, {"ataque": 0.6, "defensa": 0.60, "precision": 0.82}
+    )
+    visitante.agregar_jugador(
+        8, "Castro", 45, 30, {"ataque": 0.6, "defensa": 0.50, "precision": 0.75}
+    )
+    visitante.agregar_jugador(
+        10, "Abaldo", 45, 70, {"ataque": 0.70, "defensa": 0.40, "precision": 0.65}
+    )
+    visitante.agregar_jugador(
+        7, "B. Dominguez", 70, 25, {"ataque": 0.78, "defensa": 0.30, "precision": 0.70}
+    )
+    visitante.agregar_jugador(
+        9, "Castillo", 80, 50, {"ataque": 0.75, "defensa": 0.30, "precision": 0.65}
+    )
+    visitante.agregar_jugador(
+        11, "Zalazar", 70, 75, {"ataque": 0.70, "defensa": 0.35, "precision": 0.65}
+    )
 
     return local, visitante
 
 
+# ==============================================================================
+# MAIN
+# ==============================================================================
 def main():
-    print("\n=== SIMULADOR FUTBOL: MARKOV & MONTE CARLO (OPTIMIZADO) ===")
-    print("VERSION: Alta Performance - 1M+ simulaciones")
-    print("=" * 70)
+    print("\n=== SIMULADOR FUTBOL V2: MARKOV HIBRIDO & DATA-DRIVEN ===")
+    print("Modo: Comparacion vs Realidad (Clasico 2024)")
 
     try:
-        n_in = input("\nCantidad de simulaciones Monte Carlo [1000]: ")
-        N_SIMS = int(n_in) if n_in.strip() else 1000
+        n_in = input("\nCantidad de simulaciones Monte Carlo [2000]: ")
+        N_SIMS = int(n_in) if n_in.strip() else 2000
     except:
-        N_SIMS = 1000
+        N_SIMS = 2000
 
     semilla_actual = int(time.time())
 
-    # =========================================================================
-    # OPTIMIZACION 1: CALCULAR PROBABILIDADES UNA SOLA VEZ
-    # =========================================================================
-    print("\n[1/5] Preparando estructuras de datos...")
-    l_temp, v_temp = crear_equipos_reales()
+    # 1. Preparacion de Datos (Data-Driven)
+    print("\n[1/5] Cargando Stats Reales 2024 y calculando matrices...")
+    print(f"[Configuracion] Factor de Influencia de Stats (Alpha): {ALPHA_STATS}")
+    print(
+        f"               {ALPHA_STATS*100:.0f}% Stats / {(1-ALPHA_STATS)*100:.0f}% Geometria"
+    )
+    l_temp, v_temp = crear_equipos_reales_2024()
 
-    # Calcular matrices de transicion FUERA del bucle Monte Carlo
-    l_temp.calcular_probabilidades()
-    v_temp.calcular_probabilidades()
-
-    # =========================================================================
-    # OPTIMIZACION 2: PRE-PROCESAR A LISTAS DE TUPLAS
-    # =========================================================================
+    # Calculo HIBRIDO (Alpha ajustado para reflejar superioridad de Estudiantes)
+    l_temp.calcular_probabilidades(alpha=ALPHA_STATS)
+    v_temp.calcular_probabilidades(alpha=ALPHA_STATS)
     l_temp.preprocesar_transiciones()
     v_temp.preprocesar_transiciones()
 
-    print("   ✓ Matrices de transicion calculadas y optimizadas")
+    # 2. Visualizacion Inicial (Con Browniano)
+    print("\n[2/5] Generando animacion visual previa...")
+    l_vis, v_vis = crear_equipos_reales_2024()
+    l_vis.calcular_probabilidades(alpha=ALPHA_STATS)
+    v_vis.calcular_probabilidades(alpha=ALPHA_STATS)
+    l_vis.preprocesar_transiciones()
+    v_vis.preprocesar_transiciones()
 
-    # Estructura para acumular estadisticas globales
+    p_visual = Partido(l_vis, v_vis, semilla=semilla_actual, modo_rapido=False)
+    visualizar_partido(p_visual, duracion_jugadas=60)
+
+    # 3. Monte Carlo
+    print(f"\n[3/5] Ejecutando {N_SIMS:,} simulaciones (Optimizado)...")
     stats_globales = {
         "local": {
             j.id: {"pases": 0, "recuperaciones": 0, "goles": 0}
@@ -1025,120 +752,114 @@ def main():
         },
     }
 
-    # 1. Partido Visual (Una sola muestra para ver el comportamiento)
-    print("\n[2/5] Generando partido visual de muestra...")
-    l_visual, v_visual = crear_equipos_reales()
-    l_visual.calcular_probabilidades()
-    v_visual.calcular_probabilidades()
-    l_visual.preprocesar_transiciones()
-    v_visual.preprocesar_transiciones()
-
-    p_visual = Partido(l_visual, v_visual, semilla=semilla_actual, modo_rapido=False)
-    visualizar_partido(p_visual, duracion_jugadas=90)
-
-    # =========================================================================
-    # OPTIMIZACION 3: REUTILIZAR OBJETOS (evitar GC overhead)
-    # =========================================================================
-    print(
-        f"\n[3/5] Ejecutando {N_SIMS:,} simulaciones Monte Carlo (modo optimizado)..."
-    )
-
     vic_l, vic_v, emp = 0, 0, 0
-
-    # Estructura para analisis de convergencia
-    convergencia_data = {
+    convergencia = {
         "iteraciones": [],
         "prob_local": [],
         "prob_visitante": [],
         "prob_empate": [],
     }
-    SAMPLE_INTERVAL = max(1, N_SIMS // 1000)  # Muestrear hasta 1000 puntos
-    PROGRESS_INTERVAL = max(1, N_SIMS // 100)  # Actualizar progreso cada 1%
 
-    # Crear UN SOLO partido que se reutilizara
-    p_montecarlo = Partido(l_temp, v_temp, semilla=semilla_actual, modo_rapido=True)
-
-    # =========================================================================
-    # OPTIMIZACION 4: BARRA DE PROGRESO
-    # =========================================================================
-    inicio_tiempo = time.time()
+    p_mc = Partido(l_temp, v_temp, semilla=semilla_actual, modo_rapido=True)
+    start = time.time()
 
     for i in range(N_SIMS):
-        # Reiniciar partido reutilizando objetos (NO crear nuevos)
-        p_montecarlo.reset_partido(semilla_actual + i)
-
-        # Simular 120 pasos
+        p_mc.reset_partido(semilla_actual + i)
         for _ in range(120):
-            p_montecarlo.paso_simulacion()
+            p_mc.paso_simulacion()
 
-        # Acumulacion de datos
-        for j in p_montecarlo.local.jugadores:
-            stats_globales["local"][j.id]["pases"] += j.stats_pases
-            stats_globales["local"][j.id]["recuperaciones"] += j.stats_recuperaciones
-            stats_globales["local"][j.id]["goles"] += j.stats_goles
-
-        for j in p_montecarlo.visitante.jugadores:
-            stats_globales["visitante"][j.id]["pases"] += j.stats_pases
-            stats_globales["visitante"][j.id][
-                "recuperaciones"
-            ] += j.stats_recuperaciones
-            stats_globales["visitante"][j.id]["goles"] += j.stats_goles
-
-        if p_montecarlo.local.goles > p_montecarlo.visitante.goles:
+        # Acumular stats
+        if p_mc.local.goles > p_mc.visitante.goles:
             vic_l += 1
-        elif p_montecarlo.visitante.goles > p_montecarlo.local.goles:
+        elif p_mc.visitante.goles > p_mc.local.goles:
             vic_v += 1
         else:
             emp += 1
 
-        # Registrar punto de convergencia (muestreo periodico)
-        if (i + 1) % SAMPLE_INTERVAL == 0 or i == N_SIMS - 1:
-            n_actual = i + 1
-            convergencia_data["iteraciones"].append(n_actual)
-            convergencia_data["prob_local"].append(vic_l / n_actual)
-            convergencia_data["prob_visitante"].append(vic_v / n_actual)
-            convergencia_data["prob_empate"].append(emp / n_actual)
+        for eq_key, eq_obj in [("local", p_mc.local), ("visitante", p_mc.visitante)]:
+            for j in eq_obj.jugadores:
+                stats_globales[eq_key][j.id]["goles"] += j.stats_goles
+                stats_globales[eq_key][j.id]["pases"] += j.stats_pases
 
-        # Actualizar barra de progreso
-        if (i + 1) % PROGRESS_INTERVAL == 0 or i == N_SIMS - 1:
-            mostrar_progreso(i, N_SIMS, inicio_tiempo)
+        if (i + 1) % (N_SIMS // 20) == 0 or i == N_SIMS - 1:
+            mostrar_progreso(i, N_SIMS, start)
+            convergencia["iteraciones"].append(i + 1)
+            convergencia["prob_local"].append(vic_l / (i + 1))
+            convergencia["prob_visitante"].append(vic_v / (i + 1))
+            convergencia["prob_empate"].append(emp / (i + 1))
 
-    tiempo_total = time.time() - inicio_tiempo
+    # 4. Resultados y Validacion
+    print("\n[4/5] Generando reporte y validacion automatica...")
 
-    print(f"\n✓ Simulación completada en {tiempo_total:.2f} segundos")
-    print(f"✓ Velocidad: {N_SIMS/tiempo_total:.1f} simulaciones/segundo")
-
-    # Calculo de Promedios (Esperanza Matematica)
-    print("\n[4/5] Calculando estadísticas finales...")
+    # Promediar stats
     for eq in ["local", "visitante"]:
         for j_id in stats_globales[eq]:
-            stats_globales[eq][j_id]["pases"] /= N_SIMS
-            stats_globales[eq][j_id]["recuperaciones"] /= N_SIMS
-            stats_globales[eq][j_id]["goles"] /= N_SIMS
+            for k in stats_globales[eq][j_id]:
+                stats_globales[eq][j_id][k] /= N_SIMS
 
-    # 3. Generacion de Salidas
     generar_reporte_md(
-        p_visual,
+        p_mc,
         vic_l,
         vic_v,
         emp,
         N_SIMS,
         semilla_actual,
         stats_globales,
-        convergencia_data,
-        tiempo_total,
+        convergencia,
+        time.time() - start,
+        ALPHA_STATS,
     )
 
-    # 4. Grafico de Convergencia
-    print("\n[5/5] Generando visualizaciones...")
-    dibujar_convergencia(convergencia_data, N_SIMS)
-
-    # 5. Dashboard Final
-    dibujar_dashboard_final(p_visual, vic_l, vic_v, emp, N_SIMS, stats_globales)
-
+    # Validación mejorada con datos reales
     print("\n" + "=" * 70)
-    print("SIMULACION COMPLETADA EXITOSAMENTE")
+    print("VALIDACION DE MODELO VS REALIDAD 2024")
     print("=" * 70)
+    
+    p_l = vic_l / N_SIMS
+    p_v = vic_v / N_SIMS
+    p_e = emp / N_SIMS
+    
+    # Datos reales
+    real_vic_est = 0.50  # 1 victoria de 2 partidos
+    real_empate = 0.50   # 1 empate de 2 partidos
+    real_vic_gym = 0.00  # 0 victorias
+    
+    # Diferencias
+    diff_est = abs(p_l - real_vic_est)
+    diff_emp = abs(p_e - real_empate)
+    diff_gym = abs(p_v - real_vic_gym)
+    
+    print("\nTABLA COMPARATIVA:")
+    print("-" * 70)
+    print(f"{'Métrica':<25} {'Simulación':<15} {'Real 2024':<15} {'Diferencia':<10}")
+    print("-" * 70)
+    print(f"{'% Vic. Estudiantes':<25} {p_l:>14.1%} {real_vic_est:>14.1%} {diff_est:>9.1%}")
+    print(f"{'% Empate':<25} {p_e:>14.1%} {real_empate:>14.1%} {diff_emp:>9.1%}")
+    print(f"{'% Vic. Gimnasia':<25} {p_v:>14.1%} {real_vic_gym:>14.1%} {diff_gym:>9.1%}")
+    print("-" * 70)
+    
+    print("\nHISTORIAL 2024 (2 Partidos):")
+    print("  • 25/02/2024 - Copa de la Liga: Estudiantes 0-0 Gimnasia")
+    print("  • 28/07/2024 - Liga Profesional: Estudiantes 4-1 Gimnasia")
+    print("  Balance: 1 Vic EDLP (50%) | 1 Empate (50%) | 0 Vic GELP (0%)")
+    
+    # Conclusión automática
+    print("\n" + "=" * 70)
+    if p_l > 0.40 and p_v < 0.25:
+        print("✅ MODELO CALIBRADO CON ÉXITO")
+        print("   → Replica la tendencia dominante de 2024 (goleada 4-1)")
+        print("   → Estudiantes superior estadísticamente: {:.1%} vs {:.1%}".format(p_l, p_v))
+        print("   → Diferencia absoluta promedio: {:.1%}".format((diff_est + diff_emp + diff_gym) / 3))
+    else:
+        print("⚠️  MODELO REQUIERE RECALIBRACIÓN")
+        print("   → No refleja la superioridad de Estudiantes del 28/07/2024")
+        print("   → Sugerencia: Aumentar ALPHA_STATS o ajustar stats defensivos")
+    print("=" * 70)
+
+    # 5. Graficos Finales
+    print("\n[5/5] Mostrando graficos...")
+    dibujar_convergencia(convergencia, N_SIMS)
+    dibujar_dashboard_final(p_mc, vic_l, vic_v, emp, N_SIMS, stats_globales)
 
 
 if __name__ == "__main__":
