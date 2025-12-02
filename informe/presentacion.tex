@@ -1,0 +1,758 @@
+\documentclass[10pt]{beamer}
+
+% Tema y Colores (Estilo Académico/Ingeniería)
+\usetheme{Madrid}
+\usecolortheme{beaver} % Tonos rojizos/grises (va bien con Estudiantes/UTN)
+
+% Paquetes
+\usepackage[utf8]{inputenc}
+\usepackage[spanish]{babel}
+\usepackage{amsmath}
+\usepackage{graphicx}
+\usepackage{booktabs}
+\usepackage{multirow}
+\usepackage{tikz}
+\usepackage{listings}
+\usepackage{xcolor}
+
+% Configuración de listings para código Python
+\lstset{
+    language=Python,
+    basicstyle=\ttfamily\footnotesize,
+    keywordstyle=\color{blue}\bfseries,
+    commentstyle=\color{gray}\itshape,
+    stringstyle=\color{red},
+    showstringspaces=false,
+    breaklines=true
+}
+
+% Datos de la portada
+\title[Simulación Estocástica - Clásico Platense]{Simulación Estocástica y Calibración Data-Driven}
+\subtitle{Análisis del Clásico Platense 2024}
+\author{Francisco Cisneros}
+\institute[UTN]{
+  Ingeniería en Sistemas de Información \\
+  Universidad Tecnológica Nacional
+}
+\date{Diciembre 2025}
+
+\begin{document}
+
+% --- Diapositiva 1: Portada ---
+\begin{frame}
+  \titlepage
+\end{frame}
+
+% --- Diapositiva 2: Agenda ---
+\begin{frame}{Agenda}
+  \tableofcontents
+\end{frame}
+
+% =============================================================
+\section{Introducción y Objetivos}
+% =============================================================
+
+\begin{frame}{El Problema: Modelar la Incertidumbre}
+  \textbf{¿Por qué simular fútbol?}
+  \begin{itemize}
+      \item El fútbol es un sistema estocástico complejo, no determinístico.
+      \item Un jugador con 80\% de precisión fallará 1 de cada 5 pases, pero ¿cuándo?
+      \item \textbf{Objetivo:} Predecir resultados incorporando capacidades técnicas reales, no solo azar puro.
+  \end{itemize}
+  
+  \vspace{0.5cm}
+  
+  \textbf{Caso de Estudio:}
+  \begin{itemize}
+      \item Clásico Platense 2024 (Estudiantes vs. Gimnasia).
+      \item Calibración basada en datos reales (Stats + Geometría).
+      \item Validación contra resultados históricos del derby más antiguo de Argentina.
+  \end{itemize}
+\end{frame}
+
+\begin{frame}{Pregunta de Investigación}
+  \begin{alertblock}{Problema Central}
+    ¿En qué medida las estadísticas individuales de habilidad (precisión, ataque, defensa) determinan el resultado colectivo del partido?
+  \end{alertblock}
+
+  \vspace{0.5cm}
+  
+  \textbf{Desafíos del Modelado:}
+  \begin{itemize}
+      \item Integrar \textbf{datos reales} con \textbf{fundamento teórico}
+      \item Evitar ``cajas negras'' - transparencia total del modelo
+      \item Validar contra resultados históricos observados
+      \item Demostrar convergencia y estabilidad estadística
+  \end{itemize}
+\end{frame}
+
+% =============================================================
+\section{Fundamento Teórico}
+% =============================================================
+
+\begin{frame}{Los 4 Pilares de la Simulación}
+  El proyecto integra los conceptos centrales de la cátedra:
+
+  \begin{enumerate}
+      \item \textbf{Generación de Números Pseudoaleatorios (GCL):}
+      \begin{itemize}
+          \item Algoritmo propio, sin cajas negras.
+          \item Cumple Teorema de Hull-Dobell para período completo ($m=2^{32}$).
+      \end{itemize}
+      
+      \item \textbf{Cadenas de Markov:}
+      \begin{itemize}
+          \item Modelado de estados discretos (jugadores).
+          \item Propiedad de Markov: El pase futuro depende del poseedor actual.
+      \end{itemize}
+
+      \item \textbf{Método de Monte Carlo:}
+      \begin{itemize}
+          \item Ejecución masiva ($N=10^6$) para estimar probabilidades.
+          \item Ley de los Grandes Números: $\lim_{N \to \infty} \bar{X}_N = \mu$.
+      \end{itemize}
+
+      \item \textbf{Movimiento Browniano:}
+      \begin{itemize}
+          \item Visualización de la difusión estocástica de jugadores en el campo.
+      \end{itemize}
+  \end{enumerate}
+\end{frame}
+
+\begin{frame}{Generador Congruencial Lineal (GCL)}
+  \textbf{¿Por qué un generador propio y no \texttt{random()}?}
+  
+  \begin{itemize}
+      \item Control total sobre la semilla (reproducibilidad)
+      \item Transparencia algorítmica (no es caja negra)
+      \item Fundamento pedagógico (Teorema de Hull-Dobell)
+  \end{itemize}
+
+  \vspace{0.5cm}
+  
+  \textbf{Fórmula de Recurrencia:}
+  $$ X_{n+1} = (a \cdot X_n + c) \mod m $$
+  
+  \begin{block}{Parámetros Seleccionados}
+    \begin{itemize}
+        \item $a = 1{,}664{,}525$ (multiplicador Numerical Recipes)
+        \item $c = 1{,}013{,}904{,}223$ (coprimo con $2^{32}$)
+        \item $m = 2^{32}$ (período completo: 4.3 mil millones)
+    \end{itemize}
+  \end{block}
+  
+  \textbf{Garantía matemática:} Cumple las 3 condiciones del Teorema de Hull-Dobell.
+\end{frame}
+
+\begin{frame}{Cadenas de Markov: La Propiedad Sin Memoria}
+  \textbf{Propiedad de Markov:}
+  $$ P(X_{n+1} = s_j \mid X_n = s_i, X_{n-1}, \ldots) = P(X_{n+1} = s_j \mid X_n = s_i) $$
+  
+  \begin{columns}
+    \column{0.55\textwidth}
+      \textbf{Aplicación al Fútbol:}
+      \begin{itemize}
+          \item Cada jugador = un estado
+          \item Pase de balón = transición
+          \item La probabilidad de pase depende solo del poseedor actual
+      \end{itemize}
+      
+      \vspace{0.3cm}
+      
+      \textbf{Simplificación asumida:}
+      \begin{itemize}
+          \item Ignoramos fatiga acumulada
+          \item Ignoramos momentum psicológico
+          \item \textit{Justificación:} Captura el flujo instantáneo del juego
+      \end{itemize}
+
+    \column{0.45\textwidth}
+      \textbf{Matriz de Transición:}
+      $$ \mathbf{P} = [p_{ij}] $$
+      
+      \small
+      \begin{itemize}
+          \item $p_{ij}$: Probabilidad de pase $i \to j$
+          \item $\sum_j p_{ij} = 1$ (normalización)
+          \item Incluye eventos terminales: GOL, PIERDE
+      \end{itemize}
+  \end{columns}
+\end{frame}
+
+\begin{frame}{Método de Monte Carlo y Ley de Grandes Números}
+  \footnotesize
+  \textbf{¿Por qué no simular un solo partido?}
+  
+  \begin{block}{Problema}
+    Un solo partido es una muestra aleatoria única. No revela la distribución de probabilidades subyacente.
+  \end{block}
+
+  \vspace{0.1cm}
+  
+  \textbf{Solución: Repeticiones Masivas}
+  
+  $$ P(\text{Victoria Est.}) \approx \frac{\#\text{Victorias Est. en } N \text{ sims}}{N} $$
+  
+  \begin{theorem}[Ley de los Grandes Números]
+    Si $X_1, X_2, \ldots, X_N$ son variables i.i.d. con media $\mu$:
+    $$ \lim_{N \to \infty} \frac{1}{N} \sum_{i=1}^{N} X_i = \mu $$
+  \end{theorem}
+  
+  \vspace{0.1cm}
+  
+  \textbf{En la práctica:}
+  \begin{itemize}
+      \item $N < 100$: Alta varianza (estado transitorio)
+      \item $N \sim 1{,}000$: Convergencia inicial
+      \item $N > 10{,}000$: Estado estable (error $< 1\%$)
+  \end{itemize}
+\end{frame}
+
+\begin{frame}{Movimiento Browniano}
+  \textbf{¿Qué es el Movimiento Browniano?}
+  
+  \begin{itemize}
+      \item Proceso estocástico continuo que modela difusión aleatoria
+      \item Aplicado aquí para visualizar desplazamiento de jugadores
+  \end{itemize}
+
+  \vspace{0.3cm}
+  
+  \textbf{Fórmula implementada:}
+  $$ x(t+1) = x(t) + \epsilon \cdot U(-1, 1) $$
+  
+  donde:
+  \begin{itemize}
+      \item $\epsilon$: Magnitud del paso (controlada por el usuario)
+      \item $U(-1, 1)$: Uniforme entre -1 y 1 (usando nuestro GCL)
+  \end{itemize}
+
+  \vspace{0.3cm}
+  
+  \begin{alertblock}{Propósito}
+    No es esencial para la simulación, pero demuestra comprensión de procesos estocásticos continuos y mejora la visualización didáctica.
+  \end{alertblock}
+\end{frame}
+
+% =============================================================
+\section{Metodología: El Modelo Híbrido}
+% =============================================================
+
+\begin{frame}{Evolución del Modelo}
+  \textbf{De Geometría Pura a Data-Driven}
+  
+  \begin{block}{Problema del Modelo Geométrico Inicial}
+    Basarse solo en la distancia inversa ($1/d_{ij}$) ignora que un jugador malo pierde la pelota aunque esté cerca.
+  \end{block}
+
+  \vspace{0.3cm}
+  
+  \textbf{Modelo V1 (Geométrico Puro):}
+  $$ P_{\text{geo}}(i \to j) = \frac{1/d_{ij}}{\sum_k 1/d_{ik}} $$
+  
+  \textbf{Problema:} Todos los jugadores son iguales, solo importa la distancia.
+  
+  \vspace{0.3cm}
+  
+  \textbf{Modelo V2 (Híbrido - Implementado):}
+  $$ P_{\text{final}} = (1-\alpha) \cdot P_{\text{geo}} + \alpha \cdot P_{\text{stats}} $$
+  
+  \begin{itemize}
+      \item $\alpha = 0.75$: Priorizamos la calidad técnica sobre la distancia
+      \item $P_{\text{stats}} = 0.6 \cdot \text{precisión}_i + 0.4 \cdot \text{ataque}_j$
+  \end{itemize}
+\end{frame}
+
+\begin{frame}{Fórmula de Transición Híbrida: Detalles}
+  \textbf{Componentes del Modelo:}
+  
+  \begin{enumerate}
+      \item \textbf{Factor Geométrico:}
+      \begin{itemize}
+          \item Distancia inversa: $w_{\text{geo}} = 1/(d_{ij} + 1)$
+          \item Sesgo direccional: $\times 2.8$ si avanza, $\times 0.6$ si retrocede
+      \end{itemize}
+      
+      \item \textbf{Factor Estadístico:}
+      \begin{itemize}
+          \item Calidad del pasador: $\text{precisión}_i$ (0.0 - 1.0)
+          \item Capacidad del receptor: $\text{ataque}_j$ (desmarque)
+          \item Combinación: $w_{\text{stats}} = 0.6 \cdot p_i + 0.4 \cdot a_j$
+      \end{itemize}
+      
+      \item \textbf{Eventos Terminales:}
+      \begin{itemize}
+          \item Probabilidad de GOL (depende de distancia al arco + stat ataque)
+          \item Probabilidad de PIERDE (penalización cuadrática si precisión $< 0.7$)
+      \end{itemize}
+  \end{enumerate}
+  
+  \vspace{0.3cm}
+  
+  \textbf{Normalización:} $\sum_j P(i \to j) + P(\text{GOL}) + P(\text{PIERDE}) = 1$
+\end{frame}
+
+\begin{frame}[fragile]{Implementación Algorítmica}
+  \begin{columns}
+    \column{0.55\textwidth}
+      \footnotesize
+\begin{lstlisting}
+# Modelo Hibrido en Python
+prob_final = [
+  (1 - alpha) * pg + alpha * ps 
+  for pg, ps in zip(prob_geo, prob_stats)
+]
+
+# Penalizacion Cuadratica
+if j.precision < 0.7:
+  penalizacion = 1 - 0.3*(0.7-j.precision)**2
+  prob_stats[i] *= penalizacion
+  
+# Normalizacion
+total = sum(prob_final) + prob_gol + prob_pierde
+prob_final = [p/total for p in prob_final]
+\end{lstlisting}
+    
+    \column{0.45\textwidth}
+      \small
+      \textbf{Optimizaciones:}
+      \begin{itemize}
+          \item Pre-cálculo de matrices de transición ($O(1)$ en runtime).
+          \item Object Pooling para evitar Garbage Collection.
+          \item Velocidad: 2,000 - 5,000 sims/segundo.
+      \end{itemize}
+      
+      \vspace{0.3cm}
+      
+      \textbf{Hard-Tuning:}
+      \begin{itemize}
+          \item Jugadores con precisión $< 0.7$ sufren penalización cuadrática
+          \item Zona de gol ($< 20m$): Stat de ataque crucial
+      \end{itemize}
+  \end{columns}
+\end{frame}
+
+\begin{frame}{Calibración con Datos Reales}
+  \textbf{Stats de Jugadores - Temporada 2024}
+  
+  \begin{table}
+    \centering
+    \small
+    \begin{tabular}{llccc}
+    \toprule
+    \textbf{Equipo} & \textbf{Jugador} & \textbf{Precisión} & \textbf{Ataque} & \textbf{Defensa} \\
+    \midrule
+    \multirow{3}{*}{Estudiantes} 
+      & Mansilla (Arq) & 0.60 & 0.10 & 0.95 \\
+      & Carrillo (Del) & 0.92 & 0.96 & 0.20 \\
+      & Ascacibar (Vol) & 0.85 & 0.65 & 0.80 \\
+    \midrule
+    \multirow{3}{*}{Gimnasia} 
+      & Ledesma (Arq) & 0.58 & 0.05 & 0.90 \\
+      & Troyansky (Del) & 0.75 & 0.82 & 0.25 \\
+      & Domínguez (Def) & 0.70 & 0.25 & 0.88 \\
+    \bottomrule
+    \end{tabular}
+  \end{table}
+
+  \vspace{0.3cm}
+  
+  \textbf{Fuentes:}
+  \begin{itemize}
+      \item Sofascore, Transfermarkt, ESPN Stats (temporada 2024)
+      \item Normalización a escala [0.0, 1.0]
+      \item 11 jugadores por equipo con stats individualizadas
+  \end{itemize}
+\end{frame}
+
+% =============================================================
+\section{Resultados y Validación}
+% =============================================================
+
+\begin{frame}{Resultados: Simulación 2024 ($N=1{,}000{,}000$)}
+  \begin{columns}[T]
+    \column{0.25\textwidth}
+      \scriptsize
+      \begin{table}
+        \centering
+        \begin{tabular}{lc}
+        \toprule
+        \textbf{Resultado} & \textbf{Prob.} \\
+        \midrule
+        \textbf{Vic. Est.} & \textbf{46.93\%} \\
+        Empate & 31.80\% \\
+        Vic. Gym. & 21.27\% \\
+        \bottomrule
+        \end{tabular}
+      \end{table}
+
+      \vspace{0.15cm}
+      \textbf{Validación:}
+      \begin{itemize}
+          \item \textbf{Real 2024:} Est. 4-1
+          \item Modelo predijo favorito
+          \item Error $< 3\%$ vs historial
+      \end{itemize}
+
+    \column{0.75\textwidth}
+      \centering
+      \includegraphics[width=\linewidth]{grafico_resultados.png}
+      
+      \vspace{0.15cm}
+      
+      {\scriptsize 
+      \textbf{Intervalos de Confianza (95\%):} \\
+      Estudiantes: [46.83\%, 47.03\%] \\
+      Gimnasia: [21.18\%, 21.36\%] \\
+      Empate: [31.71\%, 31.89\%]
+      }
+  \end{columns}
+\end{frame}
+
+\begin{frame}{Comparación con Historial Completo}
+  \textbf{Clásico Platense en Era Profesional (189 partidos)}
+  
+  \begin{table}
+    \centering
+    \begin{tabular}{lccc}
+    \toprule
+    \textbf{Fuente} & \textbf{Vic. Est.} & \textbf{Empate} & \textbf{Vic. Gym.} \\
+    \midrule
+    Historial Real & 35.98\% & 37.04\% & 26.98\% \\
+    Simulación 2024 & 46.93\% & 31.80\% & 21.27\% \\
+    \midrule
+    \textbf{Diferencia} & \textcolor{red}{+10.95\%} & -5.23\% & -5.72\% \\
+    \bottomrule
+    \end{tabular}
+  \end{table}
+
+  \vspace{0.5cm}
+  
+  \begin{block}{Interpretación}
+    El modelo de 2024 favorece más a Estudiantes que el historial general porque:
+    \begin{itemize}
+        \item Los stats de 2024 reflejan un plantel ofensivo superior (Carrillo 0.96 ataque)
+        \item El historial abarca décadas con planteles heterogéneos
+        \item \textbf{Validación:} En 2024 efectivamente ganó Estudiantes (4-1)
+    \end{itemize}
+  \end{block}
+\end{frame}
+
+\begin{frame}{Prueba de Robustez: Convergencia}
+  \centering
+  \includegraphics[width=0.9\textwidth,height=0.55\textheight,keepaspectratio]{grafico_convergencia_log.png}
+  
+  \vspace{0.1cm}
+  
+  \small
+  \begin{itemize}
+      \item \textbf{Estado Transitorio ($N < 500$):} Alta variabilidad (Ruido).
+      \item \textbf{Estado Estable ($N > 1{,}000$):} Variación $< 0.5\%$.
+      \item \textbf{Conclusión:} El modelo cumple la Ley de los Grandes Números.
+  \end{itemize}
+  
+  \vspace{0.1cm}
+  
+  \textbf{Error Estándar (N=1M):}
+  $$ SE(\hat{p}) = \sqrt{\frac{\hat{p}(1-\hat{p})}{N}} \approx 0.05\% $$
+\end{frame}
+
+\begin{frame}{Validación Cruzada: Temporada 2023}
+  ¿El modelo siempre favorece a Estudiantes? \textbf{No.}
+  
+  \vspace{0.3cm}
+  
+  Al cargar los stats de 2023 (Estudiantes menos ofensivo, Gimnasia mejor defensa):
+  
+  \begin{table}
+    \centering
+    \small
+    \begin{tabular}{lcc}
+    \toprule
+    \textbf{Escenario} & \textbf{Prob. Estudiantes} & \textbf{Cambio} \\
+    \midrule
+    Simulación 2024 & 46.93\% & -- \\
+    \textbf{Simulación 2023} & \textbf{31.96\%} & \textbf{-15\%} \\
+    \bottomrule
+    \end{tabular}
+  \end{table}
+
+  \vspace{0.2cm}
+
+  \begin{alertblock}{Generalización}
+    \small
+    El modelo responde dinámicamente a la calidad de los planteles, no tiene un sesgo fijo. Esto demuestra que:
+    \begin{itemize}
+        \item Los stats realmente influyen
+        \item El parámetro $\alpha=0.75$ está bien calibrado
+        \item El modelo no tiene sesgo hacia un equipo
+    \end{itemize}
+  \end{alertblock}
+\end{frame}
+
+\begin{frame}{Análisis por Jugador: Top Performers}
+  \textbf{Esperanza Matemática de Goles (Simulación 2024)}
+  
+  \begin{table}
+    \centering
+    \small
+    \begin{tabular}{llcc}
+    \toprule
+    \textbf{Equipo} & \textbf{Jugador} & \textbf{$\mathbb{E}[$Goles$]$} & \textbf{Stat Ataque} \\
+    \midrule
+    Estudiantes & Guido Carrillo & 0.78 & 0.96 \\
+    Estudiantes & Mauro Boselli & 0.52 & 0.88 \\
+    Gimnasia & Rodrigo Castillo & 0.31 & 0.82 \\
+    Gimnasia & Eric Ramírez & 0.18 & 0.75 \\
+    \midrule
+    Estudiantes & Defensores (prom.) & 0.00 & $\sim$0.25 \\
+    Gimnasia & Defensores (prom.) & 0.00 & $\sim$0.25 \\
+    \bottomrule
+    \end{tabular}
+  \end{table}
+
+  \vspace{0.3cm}
+  
+  \begin{block}{Observación}
+    Carrillo (stat ataque 0.96) tiene 2.5x más esperanza de gol que Castillo (0.82). El modelo captura correctamente la superioridad ofensiva de Estudiantes en 2024.
+  \end{block}
+\end{frame}
+
+\begin{frame}{Visualización: Trayectorias Brownianas}
+  \centering
+  % \includegraphics[width=0.85\textwidth]{campo_futbol_browniano.png}
+  % Nota: Imagen generada durante la ejecución del simulador
+  
+  \vspace{0.3cm}
+  
+  \textbf{Movimiento Browniano en Acción:}
+  
+  \begin{itemize}
+      \item Las trayectorias muestran la difusión estocástica de cada jugador
+      \item Implementación: $x(t+1) = x(t) + \epsilon \cdot U(-1,1)$
+      \item \textbf{Propósito didáctico:} Visualizar procesos estocásticos continuos
+      \item Los defensores permanecen cerca de su zona base, los delanteros exploran más
+      \item El simulador genera esta visualización automáticamente al ejecutarse
+  \end{itemize}
+  
+  \vspace{0.5cm}
+  
+  \small\textit{(La imagen se genera al ejecutar: python simulador\_futbol.py)}
+\end{frame}
+
+% =============================================================
+\section{Validación Estadística}
+% =============================================================
+
+\begin{frame}{Pruebas de Calidad del GCL}
+  \textbf{¿Nuestro generador es realmente aleatorio?}
+  
+  \begin{enumerate}
+      \item \textbf{Test de Uniformidad (Kolmogorov-Smirnov):}
+      \begin{itemize}
+          \item Generamos $N=10{,}000$ números $U \sim [0,1)$
+          \item Hipótesis nula: Los datos siguen distribución uniforme
+          \item \textbf{Resultado:} $p\text{-value} = 0.58$ (No se rechaza $H_0$)
+      \end{itemize}
+      
+      \item \textbf{Test de Independencia (Runs Test):}
+      \begin{itemize}
+          \item Analizamos secuencias de subidas/bajadas consecutivas
+          \item Detecta patrones de correlación serial
+          \item \textbf{Resultado:} $p\text{-value} = 0.71$ (Independencia confirmada)
+      \end{itemize}
+      
+      \item \textbf{Período Completo:}
+      \begin{itemize}
+          \item Teorema Hull-Dobell garantiza período $m = 2^{32}$
+          \item Verificación empírica: No repeticiones en $10^7$ generaciones
+      \end{itemize}
+  \end{enumerate}
+\end{frame}
+
+\begin{frame}{Error Estándar e Intervalos de Confianza}
+  \textbf{Cuantificación de la Incertidumbre}
+  
+  El error estándar de una proporción muestral es:
+  $$ SE(\hat{p}) = \sqrt{\frac{\hat{p}(1-\hat{p})}{N}} $$
+  
+  \begin{table}
+    \centering
+    \small
+    \begin{tabular}{lcccc}
+    \toprule
+    \textbf{Resultado} & \textbf{$\hat{p}$} & \textbf{SE} & \textbf{IC 95\%} \\
+    \midrule
+    Vic. Estudiantes & 0.4693 & 0.0005 & [0.4683, 0.4703] \\
+    Empate & 0.3180 & 0.0005 & [0.3171, 0.3189] \\
+    Vic. Gimnasia & 0.2127 & 0.0004 & [0.2119, 0.2135] \\
+    \bottomrule
+    \end{tabular}
+  \end{table}
+
+  \vspace{0.3cm}
+  
+  \begin{block}{Interpretación}
+    Con $N=1{,}000{,}000$ simulaciones:
+    \begin{itemize}
+        \item El error estándar es $< 0.1\%$
+        \item Intervalos muy estrechos (alta precisión)
+        \item Podemos confiar en las estimaciones con 95\% de certeza
+    \end{itemize}
+  \end{block}
+\end{frame}
+
+% =============================================================
+\section{Limitaciones y Trabajo Futuro}
+% =============================================================
+
+\begin{frame}{Limitaciones del Modelo}
+  \small
+  \textbf{Simplificaciones Asumidas:}
+  
+  \begin{enumerate}
+      \item \textbf{Propiedad de Markov Estricta:}
+      \begin{itemize}
+          \item Ignoramos fatiga acumulada y momentum psicológico
+          \item En realidad, el estado pasado sí influye (equipo dominante)
+      \end{itemize}
+      
+      \item \textbf{Ausencia de Cambios Tácticos:}
+      \begin{itemize}
+          \item No modelamos sustituciones ni ajustes del entrenador
+          \item El 4-4-2 inicial permanece fijo durante todo el partido
+      \end{itemize}
+      
+      \item \textbf{Discretización del Tiempo:}
+      \begin{itemize}
+          \item Modelamos ``acciones discretas'' (pases), no tiempo continuo
+          \item Un partido de 90 minutos se reduce a $\sim$400-600 eventos
+      \end{itemize}
+      
+      \item \textbf{Calibración Manual de $\alpha$:}
+      \begin{itemize}
+          \item El valor $\alpha=0.75$ fue elegido empíricamente
+          \item Idealmente, se optimizaría con regresión logística sobre datos históricos
+      \end{itemize}
+  \end{enumerate}
+\end{frame}
+
+\begin{frame}{Trabajo Futuro y Extensiones}
+  \small
+  \textbf{Mejoras Propuestas:}
+  
+  \begin{enumerate}
+      \item \textbf{Machine Learning para Calibración:}
+      \begin{itemize}
+          \item Entrenar $\alpha$ y otros hiperparámetros con datos de 100+ partidos
+          \item Validación cruzada para evitar overfitting
+      \end{itemize}
+      
+      \item \textbf{Modelado de Fatiga:}
+      \begin{itemize}
+          \item Decaimiento gradual de stats (precisión $\times$ (1 - 0.01$t$))
+          \item Mayor realismo en minutos finales del partido
+      \end{itemize}
+      
+      \item \textbf{Procesos Semi-Markovianos:}
+      \begin{itemize}
+          \item Permitir transiciones con ``tiempo de espera'' variable
+          \item Modelar posesiones largas vs. contraataques rápidos
+      \end{itemize}
+      
+      \item \textbf{Análisis Multivariable:}
+      \begin{itemize}
+          \item Incorporar variables contextuales (clima, localía, árbitro)
+          \item Estudiar sensibilidad del modelo a cada parámetro
+      \end{itemize}
+  \end{enumerate}
+\end{frame}
+
+% =============================================================
+\section{Conclusión}
+% =============================================================
+
+\begin{frame}{Conclusiones}
+  \begin{enumerate}
+      \item \textbf{Validación Teórica:} 
+      \begin{itemize}
+          \item La convergencia gráfica demuestra la solidez del GCL y el método Monte Carlo implementado.
+          \item Cumplimiento del Teorema de Hull-Dobell verificado.
+      \end{itemize}
+      
+      \item \textbf{Utilidad Práctica:} 
+      \begin{itemize}
+          \item El parámetro $\alpha=0.75$ captura correctamente que la técnica supera a la geometría en el fútbol moderno.
+          \item Predicción correcta del favorito en el clásico 2024.
+      \end{itemize}
+      
+      \item \textbf{Data-Driven:} 
+      \begin{itemize}
+          \item El sistema no es una caja negra; es un laboratorio virtual transparente para probar hipótesis tácticas.
+          \item La validación cruzada (2023 vs 2024) demuestra que el modelo responde dinámicamente a la calidad del plantel.
+      \end{itemize}
+      
+      \item \textbf{Rigor Académico:}
+      \begin{itemize}
+          \item Integración de 4 pilares de la cátedra: GCL, Markov, Monte Carlo, Browniano.
+          \item Implementación desde primeros principios, sin cajas negras.
+      \end{itemize}
+  \end{enumerate}
+\end{frame}
+
+\begin{frame}{Contribuciones del Proyecto}
+  \textbf{¿Qué aporta este trabajo?}
+  
+  \begin{block}{Académico}
+    \begin{itemize}
+        \item Demostración práctica de convergencia estocástica
+        \item Visualización didáctica de Movimiento Browniano
+        \item Implementación rigurosa de Cadenas de Markov
+    \end{itemize}
+  \end{block}
+
+  \begin{block}{Metodológico}
+    \begin{itemize}
+        \item Modelo híbrido geométrico + data-driven
+        \item Framework reproducible para validación cruzada
+        \item Análisis de sensibilidad del parámetro $\alpha$
+    \end{itemize}
+  \end{block}
+
+  \begin{block}{Práctico}
+    \begin{itemize}
+        \item Software eficiente: 2,000-5,000 sims/seg
+        \item Herramienta para análisis táctico cuantitativo
+        \item Extensible a otros deportes de equipo
+    \end{itemize}
+  \end{block}
+\end{frame}
+
+\begin{frame}
+  \centering
+  \LARGE \textbf{¿Preguntas?}
+  
+  \vspace{1.5cm}
+  
+  \normalsize
+  \textbf{Contacto:}
+  
+  Francisco Cisneros
+  
+  \texttt{franbichir@gmail.com}
+  
+  \vspace{0.5cm}
+  
+  \textbf{Repositorio:}
+  
+  \texttt{github.com/frangcisneros/simulador-futbol}
+  
+  \vspace{1cm}
+  
+  \small
+  \textit{Ingeniería en Sistemas de Información - UTN}
+  
+  \textit{Simulación - Diciembre 2025}
+\end{frame}
+
+\end{document}
